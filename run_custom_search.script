@@ -1,0 +1,128 @@
+from SiemplifyAction import SiemplifyAction
+from SiemplifyUtils import output_handler
+from ScriptResult import EXECUTION_STATE_COMPLETED, EXECUTION_STATE_FAILED
+import requests
+import json
+import time
+
+@output_handler
+def main():
+    siemplify = SiemplifyAction()
+    
+    status = EXECUTION_STATE_FAILED
+    output_message = "Unknown error occurred."
+    result_value = "[]"
+    
+    try:
+        query_string = siemplify.extract_action_param("query_string", is_mandatory=True, print_value=True)
+        
+        client_id = (siemplify.extract_configuration_param('Cribl Search Widget Tools', "Client ID") or "").strip()
+        client_secret = (siemplify.extract_configuration_param('Cribl Search Widget Tools', "Client Secret") or "").strip()
+        
+        if not client_id or not client_secret:
+            raise ValueError("Client ID or Client Secret is missing.")
+        
+        # Using your newly provided Dreamy Conway environment
+        api_base_url = "https://{REPLACE}.cloud/api/v1/m/default_search"
+        
+        # --- PHASE 1: AUTHENTICATE ---
+        auth_payload = {
+            "grant_type": "client_credentials",
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "audience": "https://api.cribl.cloud"
+        }
+        
+        auth_res = requests.post("https://login.cribl.cloud/oauth/token", json=auth_payload)
+        
+        if auth_res.status_code != 200:
+            raise Exception(f"Auth failed! Auth0 Error: {auth_res.text}")
+            
+        access_token = auth_res.json().get("access_token")
+        
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "GoogleSecOps"
+        }
+        
+        # --- PHASE 2: SUBMIT SEARCH ---
+        search_payload = {
+            "query": query_string,
+            "earliest": "-1h",
+            "latest": "now"
+        }
+        
+        job_res = requests.post(f"{api_base_url}/search/jobs", headers=headers, json=search_payload)
+        
+        if job_res.status_code != 200:
+            raise Exception(f"Cribl Search API Error {job_res.status_code}: {job_res.text}")
+        
+        try:
+            job_id = job_res.json().get("items")[0].get("id")
+        except (TypeError, IndexError):
+            raise Exception(f"Could not parse Job ID from Cribl response: {job_res.text}")
+        
+        # --- PHASE 3: POLL UNTIL FINISHED ---
+        job_done = False
+        last_status = "unknown"
+        
+        for i in range(12): # 12 attempts * 3 seconds = 36 seconds total
+            status_res = requests.get(f"{api_base_url}/search/jobs/{job_id}", headers=headers)
+            
+            if status_res.status_code != 200:
+                raise Exception(f"Cribl Polling Error {status_res.status_code}: {status_res.text}")
+            
+            # Safely extract status whether it's inside 'items' or at the root
+            resp_json = status_res.json()
+            if "items" in resp_json and len(resp_json["items"]) > 0:
+                last_status = resp_json["items"][0].get("status")
+            else:
+                last_status = resp_json.get("status")
+                
+            if last_status == "completed":
+                job_done = True
+                break
+            elif last_status in ["failed", "canceled", "error"]:
+                raise Exception(f"Cribl aborted the search job. Status returned: {last_status}")
+                
+            time.sleep(3)
+            
+        if not job_done:
+            raise Exception(f"Cribl search timed out. Last known job status was: '{last_status}'")
+            
+        # --- PHASE 4: GET AND CLEAN RESULTS ---
+        results_headers = headers.copy()
+        results_headers["Accept"] = "application/x-ndjson"
+        
+        results_res = requests.get(f"{api_base_url}/search/jobs/{job_id}/results", headers=results_headers)
+        
+        if results_res.status_code != 200:
+            raise Exception(f"Cribl Results Error {results_res.status_code}: {results_res.text}")
+        
+        raw_lines = results_res.text.strip().split('\n')
+        events = []
+        for line in raw_lines:
+            if not line.strip(): 
+                continue
+            obj = json.loads(line)
+            if 'isFinished' in obj: 
+                continue 
+            events.append(obj)
+        
+        status = EXECUTION_STATE_COMPLETED
+        output_message = f"Successfully retrieved {len(events)} records."
+        result_value = json.dumps(events) 
+        
+    except Exception as e:
+        status = EXECUTION_STATE_FAILED
+        output_message = f"Error executing search: {str(e)}"
+        result_value = "[]"
+        siemplify.LOGGER.error(output_message)
+
+    siemplify.LOGGER.info(f"\n status: {status}\n result_value: {result_value}\n output_message: {output_message}")
+    siemplify.end(output_message, result_value, status)
+
+if __name__ == "__main__":
+    main()
