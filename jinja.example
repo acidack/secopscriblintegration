@@ -1,0 +1,32 @@
+<style>
+  .soar-table { width: 100%; border-collapse: collapse; font-family: 'Roboto', sans-serif; font-size: 12px; margin-bottom: 20px; }
+  .soar-table th { background-color: #f8f9fa; color: #5f6368; text-align: left; padding: 10px; border-bottom: 2px solid #dee2e6; }
+  .soar-table td { padding: 10px; border-bottom: 1px solid #eee; color: #3c4043; }
+  .action-accept { color: #137333; font-weight: bold; }
+  .action-reject { color: #d93025; font-weight: bold; }
+</style>
+
+<table class="soar-table">
+  <thead>
+    <tr>
+      <th>Time (Epoch)</th>
+      <th>Source IP</th>
+      <th>Dest IP</th>
+      <th>Port (S/D)</th>
+      <th>Bytes</th>
+      <th>Action</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>{{ input_json._time | default('N/A') }}</td>
+      <td>{{ input_json.srcaddr | default('N/A') }}</td>
+      <td>{{ input_json.dstaddr | default('N/A') }}</td>
+      <td>{{ input_json.srcport | default('N/A') }} → {{ input_json.dstport | default('N/A') }}</td>
+      <td>{{ input_json.bytes | default('0') }}</td>
+      <td class="{{ 'action-accept' if input_json.action == 'ACCEPT' else 'action-reject' }}">
+        {{ input_json.action | default('UNKNOWN') }}
+      </td>
+    </tr>
+  </tbody>
+</table>
